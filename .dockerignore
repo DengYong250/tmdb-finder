@@ -1,0 +1,12 @@
+.git
+node_modules
+data
+.local
+.env
+.env.*
+*.sqlite*
+*.db
+*.log
+.taste-skill
+test
+test-results

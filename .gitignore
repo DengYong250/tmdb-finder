@@ -1,0 +1,15 @@
+node_modules/
+data/
+.local/
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db
+*.log
+.taste-skill/
+playwright-report/
+test-results/
+__pycache__/
+.DS_Store
+Thumbs.db

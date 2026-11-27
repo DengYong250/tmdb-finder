@@ -1,0 +1,14 @@
+{
+  "name": "yingdan-requests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TMDB 中文影片检索与社区求片看板",
+  "type": "module",
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs",
+    "link:tmdb": "node scripts/link-legacy.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}
