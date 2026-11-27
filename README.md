@@ -26,11 +26,12 @@ Cloudflare / Vercel **不需要 `HOST`、`PORT`、`DATA_DIR` 或持久磁盘**�
 
 ## Cloudflare：Worker + D1
 
-1. 在项目根目录用 Node 24 运行 `npm ci`，然后 `npx wrangler login`。创建数据库：`npx wrangler d1 create tmdb-finder`，或使用控制台已有的 D1。
-2. 在根目录 `wrangler.jsonc` 的 `d1_databases` 中，把全零占位 `database_id` 换成真实 D1 ID。如果库名不同，同时更改 `database_name`。**绑定名称保留 `DB`**。本地模拟不需要真实 ID。
-3. 对准备部署的库运行 `npm run cf:migrate`。它会在**远端 D1**应用 `migrations/` 中尚未应用的迁移。先初始化数据库，再对外开放站点。
-4. 设置服务端 Secret，例如 `npx wrangler secret put TMDB_API_KEY`（或 `TMDB_READ_TOKEN`）、`npx wrangler secret put ADMIN_PASSWORD`，按提示输入。也可在 Workers 控制台配置。运行 `npm run cf:deploy`。
-5. 如使用 Git 集成，导入仓库根目录，项目名称与配置中的 `name` 保持一致，部署命令用 `npm run cf:deploy`。数据库迁移是独立步骤，**构建不会偷偷修改生产库**。部署后打开 `/api/health`，应得到 `{"ok":true}`，再试一次真实搜片和 `/admin` 登录。
+1. 在 **Workers & Pages → 创建 Worker → 导入 Git 仓库** 选择本仓库，根目录用仓库根目录，Worker 名称与 `wrangler.jsonc` 的 `name` 保持一致（默认 `tmdb-finder`）。已连接仓库的项目不用重新导入。
+2. 将**生产分支的部署命令**设为 `npx wrangler deploy && npm run cf:migrate`。第一步发布 Worker：Wrangler [按名称复用或创建 D1](https://developers.cloudflare.com/workers/wrangler/configuration/#automatic-provisioning)，绑定为 `DB`，不用手填数据库 ID。第二步仅在发布成功后对该库应用尚未执行的 SQL 迁移，建立求片所需的表。构建使用的部署令牌需要该账号的 D1 编辑权限。不要让 PR 预览对生产库执行迁移。
+3. 在 **Worker → 设置 → 变量和机密** 中添加 `TMDB_READ_TOKEN` 或 `TMDB_API_KEY`（二选一），公网建议同时设置 `ADMIN_PASSWORD`，保存并部署。它们是 Worker **运行时**机密，不是构建变量。根配置的 `keep_vars` 也会保留控制台设置的普通变量。
+4. 打开 `/api/health`，应得到 `{"ok":true}`，再测试搜片和 `/admin`。如果之前因全零 ID 报 `10181`，请选择**包含修复的最新提交**部署；重试旧提交仍会失败。
+
+如果已有数据库叫别的名字，请先把根 `wrangler.jsonc` 的 `database_name` 改成它的实际名字，绑定名仍用 `DB`。默认名称是 `tmdb-finder`。单独执行 `npx wrangler deploy`（或 `npm run cf:deploy`）**只发布，不建表**；需要时可在已登录正确账号的终端另行执行 `npm run cf:migrate`。
 
 ## Cloudflare：如果你使用的是 Pages
 

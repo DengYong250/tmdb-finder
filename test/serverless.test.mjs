@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createClient } from '@libsql/client';
-import { getPlatformProxy } from 'wrangler';
+import { getPlatformProxy, unstable_readConfig as readWranglerConfig } from 'wrangler';
 import worker from '../cloudflare/worker.mjs';
 import { onRequest as pages } from '../platforms/pages/functions/api/[[route]].js';
 import gateway from '../api/gateway.js';
@@ -87,6 +87,14 @@ async function contract(dispatch, repo) {
   assert.equal((await req('/api/no-such-route')).status, 404);
   assert.deepEqual((await repo.detail(row.id)).history, saved.history);
 }
+
+test('Workers Git deployment has a named D1 binding, no placeholder UUID and preserves dashboard variables', () => {
+  const config = readWranglerConfig({ config: 'wrangler.jsonc' });
+  const db = config.d1_databases.find((item) => item.binding === 'DB');
+  assert.ok(db?.database_name, 'deploy and remote migrations must resolve the same named database');
+  assert.notEqual(db.database_id, '00000000-0000-0000-0000-000000000000', 'a placeholder blocks automatic provisioning');
+  assert.equal(config.keep_vars, true);
+});
 
 test('Workers and Pages run the shared cross-instance contract on a native D1 binding', async (t) => {
   const proxy = await getPlatformProxy({
