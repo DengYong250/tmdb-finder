@@ -1,6 +1,6 @@
-import { STATUSES, KINDS, parseMovieKey, isPending } from './domain.js';
-import { el, icon, button, api, when, loading, notice, emptyState, catalogLink, hasModal, toast } from './ui.js';
-import { cover, badge, openDetail } from './movie.js';
+import { STATUSES, KINDS, parseMovieKey } from './domain.js';
+import { el, icon, button, api, when, loading, notice, emptyState, catalogLink, hasModal } from './ui.js';
+import { cover, badge, openDetail, reactionButton, REACTION_CHANGED } from './movie.js';
 
 const statusList = [['', '全部求片'], ...Object.entries(STATUSES)];
 const kinds = [['', '全部'], ...Object.entries(KINDS)];
@@ -8,42 +8,28 @@ function avatar(name) {
   const n = [...name].reduce((sum, c) => sum + c.codePointAt(0), 0);
   return el('span', { class: `avatar hue-${n % 4}`, 'aria-hidden': 'true' }, Array.from(name)[0]);
 }
-const nudgeText = count => `${count}人催促`;
-function nudgeButton(item, refresh) {
-  const open = isPending(item.status), sent = Boolean(item.nudged);
-  const b = button(sent ? '已催促' : '催促', { style: 'nudge-btn', glyph: sent ? 'check' : 'bell', disabled: !open || sent,
-    title: !open ? '本条求片已结束' : sent ? '你已催促过这部影片' : '催促处理，同一浏览器只计一次' });
-  if (open && !sent) b.addEventListener('click', async () => {
-    if (b.disabled) return;
-    b.disabled = true;
-    try {
-      const { nudges } = await api(`/api/requests/${item.id}/nudge`, { method: 'POST', body: {} });
-      toast(`已记录催促，${nudgeText(nudges)}`);
-      await refresh();
-    } catch (err) { b.disabled = false; toast(err.message); if (err.status === 409 || err.status === 404) refresh(); }
-  });
-  return b;
-}
-function card(item, detail, refresh) {
+function card(item, detail) {
   const note = item.note?.trim();
   const facts = `${KINDS[item.kind]} · ${item.year || '年份未知'}`;
   const title = el('button', { type: 'button', class: 'title-button', title: item.title, onclick: detail }, item.title);
   const poster = el('button', { class: 'card-art', type: 'button', 'aria-label': `查看《${item.title}》进度`, onclick: detail }, cover(item, 'card-cover'));
-  const art = el('div', { class: 'card-visual' }, poster, item.nudges > 0 && el('span', { class: 'nudge-count' }, nudgeText(item.nudges)));
+  const art = el('div', { class: 'card-visual' }, poster, item.nudges > 0 && el('span', { class: 'nudge-flag' }, '已催促'));
   const info = el('div', { class: 'card-copy' },
     el('div', { class: 'card-facts' }, badge(item.status), el('span', { class: 'card-meta', title: facts }, facts)),
     el('h3', {}, title),
     item.original && item.original !== item.title && el('p', { class: 'card-original', title: item.original, dir: 'auto' }, item.original),
     note && el('p', { class: 'card-note', title: note }, icon('comment', 14), el('span', { dir: 'auto' }, note)),
-    el('div', { class: 'catalog-id' }, parseMovieKey(item.movieKey) && el('span', {}, 'TMDB'), catalogLink(item.movieKey, true)));
+    el('div', { class: 'card-bottom-meta' },
+      el('span', { class: 'want-count' }, el('strong', {}, item.supporters), el('span', {}, '人想看')),
+      el('div', { class: 'catalog-id' }, parseMovieKey(item.movieKey) && el('span', {}, 'TMDB'), catalogLink(item.movieKey, true))));
   const lower = el('div', { class: 'card-footer' }, el('div', { class: 'requester' }, avatar(item.nickname), el('div', {}, el('span', { class: 'requester-name', title: item.nickname }, item.nickname), when(item.createdAt, true))),
-    el('div', { class: 'card-actions' }, nudgeButton(item, refresh), button('进度', { style: 'progress-btn', glyph: 'clock', 'aria-label': `查看《${item.title}》的处理进度`, onClick: detail })));
+    el('div', { class: 'card-actions' }, reactionButton(item, 'support'), button('进度', { style: 'progress-btn', glyph: 'clock', 'aria-label': `查看《${item.title}》的处理进度`, onClick: detail })));
   return el('article', { class: 'movie-card', 'data-id': item.id }, el('div', { class: 'card-main' }, art, info), lower);
 }
 function adminRows(items, open) {
   const rows = items.map(item => el('tr', {},
     el('td', {}, el('div', { class: 'admin-title' }, cover(item), el('div', {}, el('button', { type: 'button', class: 'title-button', onclick: () => open(item) }, item.title),
-      el('span', { class: 'table-meta' }, `${KINDS[item.kind]} · ${item.year || '年份未知'} · ${parseMovieKey(item.movieKey) ? item.movieKey : '旧版求片'}${item.nudges > 0 ? ' · ' + nudgeText(item.nudges) : ''}`)))),
+      el('span', { class: 'table-meta' }, `${KINDS[item.kind]} · ${item.year || '年份未知'} · ${parseMovieKey(item.movieKey) ? item.movieKey : '旧版求片'}${item.nudges > 0 ? ` · ${item.nudges}人催促` : ''}`)))),
     el('td', { class: 'table-name' }, item.nickname), el('td', {}, badge(item.status)), el('td', { class: 'table-date' }, when(item.updatedAt)),
     el('td', { class: 'table-action' }, button('处理', { onClick: () => open(item), 'aria-label': `处理《${item.title}》` }))));
   return el('div', { class: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, ...['影片', '求片人', '状态', '最近更新', '操作'].map((x, i) => el('th', { scope: 'col', class: i === 1 ? 'table-name' : i === 3 ? 'table-date' : '' }, x)))), el('tbody', {}, rows)));
@@ -111,7 +97,7 @@ export function mountBoard(root, { admin = false, onAuthLost, searchForm: extern
       if (seq !== sequence || destroyed) return;
       lastRefresh = Date.now(); state.page = data.page; sync(data);
       const filtered = Boolean(state.status || state.kind || state.q);
-      if (data.items.length) output.replaceChildren(admin ? adminRows(data.items, open) : el('div', { class: 'movie-grid' }, data.items.map(item => card(item, () => open(item), refresh))));
+      if (data.items.length) output.replaceChildren(admin ? adminRows(data.items, open) : el('div', { class: 'movie-grid' }, data.items.map(item => card(item, () => open(item)))));
       else {
         const hint = state.q && !admin ? '换个片名，或点顶部「添加求片」用当前片名搜索 TMDB。' : filtered ? '试试其他片名，或清除当前筛选。' : admin ? '访客提交求片后会出现在这里。' : '点击顶部「添加求片」，从 TMDB 选择你想看的电影或剧集。';
         output.replaceChildren(emptyState('inbox', filtered ? '没有符合条件的求片' : '还没有求片', hint, filtered && button('清除筛选', { onClick: clear })));
@@ -125,7 +111,7 @@ export function mountBoard(root, { admin = false, onAuthLost, searchForm: extern
     } finally { if (seq === sequence && !destroyed) output.setAttribute('aria-busy', 'false'); }
   }
   function autoRefresh() { if (!document.hidden && !hasModal() && Date.now() - lastRefresh > 12000) refresh(); }
-  const interval = setInterval(autoRefresh, 45000); window.addEventListener('focus', autoRefresh); document.addEventListener('support-changed', refresh);
+  const interval = setInterval(autoRefresh, 45000); window.addEventListener('focus', autoRefresh); document.addEventListener(REACTION_CHANGED, refresh);
   load();
-  return { refresh, clear, destroy() { destroyed = true; sequence++; formEvents.abort(); controller?.abort(); clearInterval(interval); clearTimeout(searchTimer); window.removeEventListener('focus', autoRefresh); document.removeEventListener('support-changed', refresh); } };
+  return { refresh, clear, destroy() { destroyed = true; sequence++; formEvents.abort(); controller?.abort(); clearInterval(interval); clearTimeout(searchTimer); window.removeEventListener('focus', autoRefresh); document.removeEventListener(REACTION_CHANGED, refresh); } };
 }

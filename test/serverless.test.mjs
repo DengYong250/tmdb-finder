@@ -13,7 +13,8 @@ import { byKey } from '../lib/catalog.mjs';
 
 const local = { LOCAL_PREVIEW: '1' },
   base = 'http://127.0.0.1:8787';
-const schema = readFileSync(new URL('../migrations/0001_initial.sql', import.meta.url), 'utf8');
+const migrations = ['0001_initial.sql', '0002_nudge_timestamps.sql'];
+const migrationSql = name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8');
 async function contract(dispatch, repo) {
   // Alternating independently constructed handlers: the database is the ONLY shared state.
   let n = 0;
@@ -52,7 +53,11 @@ async function contract(dispatch, repo) {
     path = '/api/requests/' + row.id,
     edit = '/api/admin/requests/' + row.id;
   const clicks = await Promise.all([req(path + '/nudge', {}, owner), req(path + '/nudge', {}, owner)]);
-  for (const click of clicks) assert.deepEqual(await click.json(), { nudges: 1 });
+  const [first, retry] = await Promise.all(clicks.map(r => r.json()));
+  assert.deepEqual(retry, first);
+  const at = first.nudgeEvents[0].createdAt;
+  assert.equal(new Date(at).toISOString(), at);
+  assert.deepEqual(first, { nudges: 1, nudgeEvents: [{ createdAt: at, mine: 1 }] });
   assert.equal((await (await req(path + '/support', {})).json()).supporters, 2);
   const filtered = await (await req('/api/requests?kind=movie&page=100&q=Interstellar')).json();
   assert.equal(filtered.page, 1);
@@ -74,6 +79,7 @@ async function contract(dispatch, repo) {
   const closed = await req(path + '/nudge', {});
   assert.equal(closed.status, 409);
   assert.equal(cookie(closed), undefined);
+  assert.deepEqual((await repo.detail(row.id)).nudgeEvents, [{ createdAt: at, mine: 0 }]);
   await req('/api/admin/logout', {}, admin);
   assert.equal((await (await req('/api/admin/session', undefined, admin)).json()).authenticated, false);
   assert.equal((await req(edit, { status: 'pending', version: saved.version }, admin, 'PATCH')).status, 401);
@@ -105,19 +111,18 @@ test('Workers and Pages run the shared cross-instance contract on a native D1 bi
   });
   t.after(() => proxy.dispose());
   const db = proxy.env.DB;
-  const statements = schema
-    .replace(/^--.*$/gm, '')
-    .split(';')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  await db.batch(statements.map((sql) => db.prepare(sql)));
+  for (const name of migrations) {
+    const statements = migrationSql(name).replace(/^--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
+    await db.batch(statements.map(sql => db.prepare(sql)));
+    assert.equal(await d1Store(db).health(), name === migrations.at(-1));
+  }
   const env = { DB: db, ...local };
   await contract((request, i) => (i ? pages({ request, env }) : worker.fetch(request, env)), d1Store(db));
 });
 test('Vercel public and rewritten URLs share durable libSQL state; Turso migrations are repeatable', async (t) => {
   const client = createClient({ url: 'file::memory:' });
   t.after(() => client.close());
-  assert.deepEqual(await migrateTurso(client), ['0001_initial.sql']);
+  assert.deepEqual(await migrateTurso(client), migrations);
   assert.deepEqual(await migrateTurso(client), []);
   const api = [0, 1].map(() => vercelHandler(local, () => libsqlStore(client)));
   await contract((request, i) => {

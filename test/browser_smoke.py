@@ -52,7 +52,10 @@ def run(live=False, worker=False, pages=False):
             if pages:
                 # Pages dev reads its project secrets separately from Worker --env-file. Only the
                 # disposable fixture password and non-secret controls belong on this command line.
-                command += ['--binding', 'LOCAL_PREVIEW=1', '--binding', 'PUBLIC_ORIGIN=' + base,
+                # Pin this disposable Pages runtime to the same local DB ID as its migrations.
+                resolver = "import {unstable_readConfig as read} from 'wrangler'; const d=read({config:'platforms/pages/wrangler.jsonc'}).d1_databases.find(d=>d.binding==='DB'); process.stdout.write(d.preview_database_id ?? d.database_id ?? d.binding)"
+                local_id = subprocess.check_output([cli[0], '--input-type=module', '-e', resolver], cwd=ROOT, env=env, text=True).strip()
+                command += ['--d1', 'DB=' + local_id, '--binding', 'LOCAL_PREVIEW=1', '--binding', 'PUBLIC_ORIGIN=' + base,
                             '--binding', 'ADMIN_PASSWORD=' + password]
                 if not live: command += ['--binding', 'TMDB_READ_TOKEN=', '--binding', 'TMDB_API_KEY=']
             cmd = cli + command + ['--ip', '127.0.0.1', '--port', port, '--inspector-port', '0'] + flags
@@ -127,32 +130,97 @@ def run(live=False, worker=False, pages=False):
                 page.set_viewport_size({'width': 1440, 'height': 900})
                 expect(page.get_by_role('button', name='剧集', exact=True)).to_have_attribute('aria-pressed', 'true')
                 page.get_by_role('button', name='清除筛选').click()
-                own_nudge = page.get_by_role('button', name='催促', exact=True)
-                expect(own_nudge).to_be_enabled()
-                expect(page.locator('.movie-card .nudge-count')).to_have_count(0)
-                own_nudge.click()
-                expect(page.locator('.movie-card .nudge-count')).to_have_text('1人催促')
+                # The submitter already counts as wanting the film, but has not nudged it.
+                own_card = page.locator('.movie-card')
+                expect(own_card.get_by_role('button', name='已同求', exact=True)).to_be_disabled()
+                expect(own_card.locator('.want-count')).to_have_text('1人想看')
+                expect(own_card.locator('.nudge-flag, .nudge-btn')).to_have_count(0)
+                own_card.locator('.progress-btn').click()
+                dialog = page.get_by_role('dialog', name='求片进度', exact=True)
+                records = dialog.get_by_role('region', name='处理记录', exact=True)
+                nudge = records.get_by_role('button', name='催促', exact=True)
+                nudge_rows = records.locator('ol > li[data-event="nudge"]')
+                expect(dialog.locator('.support-btn')).to_have_count(0)
+                expect(dialog.locator('.nudge-btn')).to_have_count(1)
+                expect(nudge_rows).to_have_count(0)
+                # An unsuccessful write must not produce a receipt or consume the action.
+                page.route('**/api/requests/*/nudge', lambda r: r.fulfill(status=503, json={'error': '请稍后重试。'}), times=1)
+                nudge.click()
+                expect(records.get_by_role('alert')).to_contain_text('请稍后重试。')
+                expect(nudge_rows).to_have_count(0)
+                expect(nudge).to_be_enabled()
+                with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/nudge')) as first:
+                    nudge.click()
+                first_click = first.value.json()
+                assert first_click['nudges'] == 1
+                first_at = first_click['nudgeEvents'][0]['createdAt']
+                expect(records.get_by_role('button', name='已催促', exact=True)).to_be_disabled()
+                expect(records.locator('.event-row strong')).to_have_text(['已催促', '已提交求片'])
+                expect(nudge_rows.locator('p')).to_have_count(0)
+                expect(records.locator('li[data-event="submitted"] p')).to_have_text('浏览器验收 提交了这部影片。')
+                expect(nudge_rows.locator('.event-row time')).to_have_attribute('datetime', first_at)
+                for width in (1440, 768, 390, 320):
+                    page.set_viewport_size({'width': width, 'height': 900})
+                    assert records.evaluate('''s => {
+                        const nodes = type => Array.from(s.querySelector(`li[data-event="${type}"] .event-row`).children);
+                        const [a,t] = nodes('nudge'), [b,u] = nodes('submitted');
+                        return getComputedStyle(a).font === getComputedStyle(b).font && getComputedStyle(t).font === getComputedStyle(u).font
+                            && Math.abs(a.getBoundingClientRect().left-b.getBoundingClientRect().left)<1
+                            && Math.abs(t.getBoundingClientRect().right-u.getBoundingClientRect().right)<1
+                            && [t,u].every(x => x.textContent === x.title && x.textContent.includes(':')) && s.scrollWidth <= s.clientWidth;
+                    }'''), width
+                page.set_viewport_size({'width': 1440, 'height': 900})
+                dialog.get_by_role('button', name='关闭弹窗').click()
+                expect(own_card.locator('.card-visual .nudge-flag')).to_have_text('已催促')
+                expect(own_card.locator('.want-count')).to_have_text('1人想看')
                 page.reload()
-                expect(page.get_by_role('button', name='已催促', exact=True)).to_be_disabled()
-                expect(page.locator('.nudge-count')).to_have_text('1人催促')
-                # The submitter is not pre-counted; another visitor can also nudge, independently of support.
+                expect(own_card.locator('.nudge-flag')).to_have_text('已催促')
+                own_card.locator('.progress-btn').click()
+                expect(records.get_by_role('button', name='已催促', exact=True)).to_be_disabled()
+                expect(nudge_rows).to_have_count(1)
+                expect(nudge_rows.locator('time')).to_have_attribute('datetime', first_at)
+                expect(nudge_rows.locator('p')).to_have_count(0)
+                dialog.get_by_role('button', name='关闭弹窗').click()
+                # Another visitor sees the global flag and can support and nudge independently.
                 other = browser.new_context(viewport={'width': 390, 'height': 844}, locale='zh-CN')
                 mobile = other.new_page()
                 mobile.on('pageerror', lambda err: errors.append(str(err)))
                 mobile.goto(base)
-                expect(mobile.locator('.movie-card .nudge-count')).to_have_text('1人催促')
-                mobile.get_by_role('button', name='催促', exact=True).click()
-                expect(mobile.locator('#toast')).to_have_text('已记录催促，2人催促')
-                expect(mobile.locator('.movie-card .nudge-count')).to_have_text('2人催促')
-                expect(mobile.get_by_role('button', name='已催促', exact=True)).to_be_disabled()
+                other_card = mobile.locator('.movie-card')
+                expect(other_card.locator('.nudge-flag')).to_have_text('已催促')
+                expect(other_card.locator('.want-count')).to_have_text('1人想看')
+                with mobile.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/support')) as vote:
+                    other_card.get_by_role('button', name='同求', exact=True).click()
+                voted = vote.value.json()
+                assert voted['supporters'] == 2 and voted['nudges'] == 1
+                expect(other_card.locator('.want-count')).to_have_text('2人想看')
+                expect(other_card.get_by_role('button', name='已同求', exact=True)).to_be_disabled()
+                expect(other_card.locator('.nudge-flag')).to_have_text('已催促')
                 tmdb_link = f'https://www.themoviedb.org/movie/{tmdb_id}-interstellar?language=zh-CN'
                 mobile.get_by_role('searchbox', name='搜索已有求片').fill(tmdb_link)
                 mobile.keyboard.press('Control+k')
                 expect(mobile.get_by_role('searchbox', name='搜索 TMDB 影片')).to_have_value(tmdb_link)
                 mobile.locator('.match').filter(has_text='已求片').click()
-                mobile.get_by_role('dialog').get_by_role('button', name='同求 · 1', exact=True).click()
-                expect(mobile.get_by_role('dialog').get_by_role('button', name='已想看 · 2')).to_be_disabled()
-                mobile.get_by_role('button', name='关闭弹窗').click()
+                mobile_dialog = mobile.get_by_role('dialog')
+                mobile_records = mobile_dialog.get_by_role('region', name='处理记录', exact=True)
+                mobile_events = mobile_records.locator('li[data-event="nudge"]')
+                expect(mobile_events.locator('.event-row strong')).to_have_text('已催促')
+                expect(mobile_events.locator('p')).to_have_count(0)
+                expect(mobile_events.locator('time')).to_have_attribute('datetime', first_at)
+                with mobile.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/nudge')) as second:
+                    mobile_records.get_by_role('button', name='催促', exact=True).click()
+                second_click = second.value.json()
+                assert second_click['nudges'] == 2
+                second_at = next(e['createdAt'] for e in second_click['nudgeEvents'] if e['mine'])
+                expect(mobile_records.get_by_role('button', name='已催促', exact=True)).to_be_disabled()
+                expect(mobile_events).to_have_count(2)
+                expect(mobile_events.locator('p')).to_have_count(0)
+                assert mobile_events.locator('time').evaluate_all('ts=>ts.map(t=>t.dateTime)') == [second_at, first_at]
+                mobile_dialog.get_by_role('button', name='关闭弹窗').click()
+                mobile.reload()
+                expect(other_card.locator('.want-count')).to_have_text('2人想看')
+                expect(other_card.locator('.nudge-flag')).to_have_text('已催促')
+                expect(other_card.get_by_role('button', name='已同求', exact=True)).to_be_disabled()
                 assert mobile.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 # Actual UI login, update, logout, then verify the result from the public site.
                 page.get_by_role('link', name='管理后台').click()
@@ -188,6 +256,11 @@ def run(live=False, worker=False, pages=False):
                 expect(page.get_by_role('button', name='添加求片')).to_have_count(0)
                 expect(page.locator('.admin-title .table-meta')).to_contain_text('2人催促')
                 page.get_by_role('button', name=f'处理《{title}》').click()
+                expect(page.get_by_role('dialog').locator('.nudge-btn')).to_have_count(0)
+                admin_nudges = page.locator('.history li[data-event="nudge"]')
+                expect(admin_nudges.locator('.event-row strong')).to_have_text(['已催促', '已催促'])
+                expect(admin_nudges.locator('p')).to_have_count(0)
+                assert admin_nudges.locator('time').evaluate_all('ts=>ts.map(t=>t.dateTime)') == [second_at, first_at]
                 status = page.get_by_label('处理状态', exact=True)
                 expect(status.locator('option')).to_have_text(['待处理', '已完成', '已丢弃'])
                 for key, label, note in [('completed', '已完成', '已核对原声版。'), ('discarded', '已丢弃', '更正：此版本不符。')]:
@@ -204,36 +277,71 @@ def run(live=False, worker=False, pages=False):
                 expect(mobile_filter.locator('option')).to_have_text(['全部求片 (1)', '待处理 (0)', '已完成 (0)', '已丢弃 (1)'])
                 mobile_filter.select_option('discarded')
                 expect(mobile.locator('.movie-card .badge')).to_have_text('已丢弃')
-                expect(mobile.locator('.movie-card .nudge-btn')).to_be_disabled()
-                expect(mobile.locator('.movie-card .nudge-count')).to_have_text('2人催促')
+                expect(other_card.locator('.support-btn')).to_be_disabled()
+                expect(other_card.locator('.nudge-flag')).to_have_text('已催促')
+                expect(other_card.locator('.want-count')).to_have_text('2人想看')
                 mobile.get_by_role('button', name=f'查看《{title}》的处理进度').click()
+                expect(mobile_dialog.get_by_role('button', name='已催促', exact=True)).to_be_disabled()
                 expect(mobile.locator('.history li').first).to_contain_text('更正：此版本不符。')
                 expect(mobile.locator('.history li').nth(1)).to_contain_text('已核对原声版。')
+                expect(mobile_records.locator('.event-row strong')).to_have_text(['已丢弃', '已完成', '已催促', '已催促', '已提交求片'])
                 # An empty note must render no row in either the card or the detail dialog.
                 blank = page.request.post(base + '/api/requests', data={'movieKey': 'movie:129', 'note': '  '}, headers={'Origin': base})
                 assert blank.status == 201
                 mobile.goto(base)
                 card = mobile.locator(f'.movie-card[data-id="{blank.json()["id"]}"]')
-                expect(card.get_by_role('button', name='催促', exact=True)).to_be_enabled()
-                expect(card.locator('.nudge-count')).to_have_count(0)
+                expect(card.get_by_role('button', name='同求', exact=True)).to_be_enabled()
+                expect(card.locator('.want-count')).to_have_text('1人想看')
+                expect(card.locator('.nudge-flag')).to_have_count(0)
                 expect(card.locator('.card-note')).to_have_count(0)
-                # Mixed notes/statuses must not affect card size or the footer baseline across rows.
+                # Vary presentation-only data without changing stored requests. Include a wrapped
+                # title with legacy ID and a short TMDB title without a separate original line.
+                layout = mobile.request.get(base + '/api/requests').json()
+                for row in layout['items']:
+                    if row['note'].strip(): row.update(title='换行测试影片名称' * 6, movieKey='tt0000001')
+                    else: row['original'] = row['title']
+                mobile.route('**/api/requests?*', lambda r: r.fulfill(json=layout))
+                mobile.reload()
+                expect(mobile.locator('.movie-card .legacy-label')).to_have_count(1)
                 expect(mobile.locator('.movie-card')).to_have_count(2)
                 for width in (1440, 768, 390, 320):
                     mobile.set_viewport_size({'width': width, 'height': 844})
                     bounds = mobile.locator('.movie-card').evaluate_all('''cards => cards.map(c => {
-                        const r = c.getBoundingClientRect(), f = c.querySelector('.card-footer').getBoundingClientRect();
-                        return [r.width, r.height, f.top - r.top];
+                        const rect = s => c.querySelector(s).getBoundingClientRect(), r = c.getBoundingClientRect();
+                        const p = rect('.want-count'), id = rect('.catalog-id');
+                        return [r.width, r.height, rect('.card-footer').top - r.top,
+                            p.left - r.left, p.top - r.top, id.left - r.left, id.top - r.top];
                     })''')
                     assert all(max(values) - min(values) <= 1 for values in zip(*bounds)), (width, bounds)
+                    assert mobile.locator('.movie-card').evaluate_all('''cards => cards.every(c => {
+                        const box = sel => c.querySelector(sel).getBoundingClientRect();
+                        const pill = box('.want-count'), number = box('.want-count strong'), label = box('.want-count > span');
+                        const art = box('.card-visual'), tag = c.querySelector('.nudge-flag')?.getBoundingClientRect();
+                        const radius = parseFloat(getComputedStyle(c.querySelector('.want-count')).borderTopLeftRadius);
+                        const sameLine = number.right <= label.left + 1 && Math.max(number.top, label.top) < Math.min(number.bottom, label.bottom);
+                        return sameLine && pill.width > 2 * pill.height && radius >= pill.height / 2
+                            && box('h3').bottom <= pill.top && pill.bottom <= box('.catalog-id').top + 1
+                            && (!tag || (Math.abs(tag.left-art.left-6) < 1 && Math.abs(art.bottom-tag.bottom-6) < 1));
+                    })'''), width
                     assert mobile.locator('.card-note > span').evaluate('s => s.scrollWidth > s.clientWidth')
                     assert mobile.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                mobile.unroute('**/api/requests?*')
                 card.locator('.progress-btn').click()
                 expect(mobile.locator('dialog[open] .badge')).to_have_text('待处理')
                 expect(mobile.locator('dialog[open] .request-note')).to_have_count(0)
+                mobile_dialog.get_by_role('button', name='关闭弹窗').click()
+                # A pre-migration nudge uses the same row, but no invented datetime.
+                detail_url = base + '/api/requests/' + str(blank.json()['id'])
+                legacy = mobile.request.get(detail_url).json()
+                legacy.update(nudges=1, nudgeEvents=[{'createdAt': None, 'mine': 0}])
+                mobile.route(detail_url, lambda r: r.fulfill(json=legacy), times=1)
+                card.locator('.progress-btn').click()
+                expect(mobile_records.locator('.event-row strong')).to_have_text(['已催促', '已提交求片'])
+                expect(mobile_events.locator('.time-unknown')).to_have_text('时间未记录')
+                expect(mobile_events.locator('p, time')).to_have_count(0)
                 assert not errors, errors
                 browser.close()
-            print('PASS: submit, zero/one/two nudges, independent support, duplicate handling, admin update and mobile card layout')
+            print('PASS: submit, support, dated nudge timeline, deduplication, admin update, legacy timestamps and responsive layout')
         finally:
             if cloudflare and proc.poll() is None:
                 if os.name == 'nt':

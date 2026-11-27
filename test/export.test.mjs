@@ -23,6 +23,9 @@ test('opt-in cloud export preserves business IDs, arbitrary notes, votes and his
   } finally {
     source.close();
   }
+  const legacy = new DatabaseSync(file);
+  try { legacy.prepare('INSERT INTO nudges(request_id,visitor) VALUES(?,?)').run(row.id, 'old-visitor'); }
+  finally { legacy.close(); }
   const read = new DatabaseSync(file, { readOnly: true }),
     target = new DatabaseSync(':memory:');
   try {
@@ -32,8 +35,13 @@ test('opt-in cloud export preserves business IDs, arbitrary notes, votes and his
       1,
     );
     assert(!sql.includes('never-export'));
-    target.exec(readFileSync(new URL('../migrations/0001_initial.sql', import.meta.url), 'utf8'));
+    for (const name of ['0001_initial.sql', '0002_nudge_timestamps.sql'])
+      target.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
     target.exec(sql);
+    const dates = db => db.prepare('SELECT visitor,created_at FROM nudges WHERE request_id=? ORDER BY visitor').all(row.id);
+    assert.deepEqual(dates(target), dates(read));
+    assert.equal(dates(target)[0].created_at, null);
+    assert.match(dates(target)[1].created_at, /Z$/);
     const data = target.prepare('SELECT id,hex(note) AS noteHex,status,version FROM requests').all();
     assert.equal(data.length, 1);
     assert.equal(data[0].id, row.id);
@@ -43,7 +51,7 @@ test('opt-in cloud export preserves business IDs, arbitrary notes, votes and his
     for (const [table, n] of [
       ['history', 2],
       ['supporters', 1],
-      ['nudges', 1],
+      ['nudges', 2],
       ['admin_sessions', 0],
       ['rate_limits', 0],
     ])

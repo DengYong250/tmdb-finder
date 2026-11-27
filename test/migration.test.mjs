@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../lib/http.mjs';
@@ -10,16 +10,51 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from '../lib/store.mjs';
 import { byKey } from '../lib/catalog.mjs';
 
+// Compare stored values rather than the null-prototype row objects returned by node:sqlite.
+const sameData = (actual, expected) => assert.deepEqual(structuredClone(actual), structuredClone(expected));
 const temp = (t) => { const dir = mkdtempSync(join(tmpdir(), 'yingdan-legacy-')); t.after(() => rmSync(dir, { recursive:true, force:true })); return join(dir, 'requests.sqlite'); };
 
 test('a database created by a newer release is not altered even in journal mode or schema', t => {
-  const file = temp(t), future = new DatabaseSync(file); future.exec('CREATE TABLE future(x); PRAGMA user_version=5;'); future.close();
+  const file = temp(t), future = new DatabaseSync(file); future.exec('CREATE TABLE future(x); PRAGMA user_version=6;'); future.close();
   assert.throws(() => openStore(file), /数据库版本高于/); const after = new DatabaseSync(file);
   try { assert.deepEqual(after.prepare('SELECT name FROM sqlite_schema').all().map(r => r.name), ['future']); assert.equal(after.prepare('PRAGMA journal_mode').get().journal_mode, 'delete'); } finally { after.close(); }
 });
 
-test('v3 to v4 starts nudges empty and keeps old support, notes, history and optimistic versions intact', t => {
-  const file = temp(t); let before;
+test('v4 preserves undated nudges; only new accepted clicks get a durable timestamp', t => {
+  const file = temp(t), old = new DatabaseSync(file);
+  try {
+    old.exec(readFileSync(new URL('../migrations/0001_initial.sql', import.meta.url), 'utf8'));
+    old.exec(`INSERT INTO requests VALUES(17,'movie:129','旧影片','',2001,'movie','','观众','','pending','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z',1,0);
+      INSERT INTO history VALUES(1,17,'pending','','2020-01-01T00:00:00.000Z');
+      INSERT INTO supporters VALUES(17,'original'); INSERT INTO nudges VALUES(17,'original'); PRAGMA user_version=4;`);
+  } finally { old.close(); }
+  let at;
+  for (let pass = 0; pass < 2; pass++) {
+    const store = openStore(file);
+    try {
+      assert.equal(store.health(), true);
+      if (!pass) sameData(store.nudge(17, 'original'), { nudges: 1, nudgeEvents: [{ createdAt: null, mine: 1 }] });
+      const click = store.nudge(17, 'new');
+      if (!pass) at = click.nudgeEvents[0].createdAt;
+      assert.equal(new Date(at).toISOString(), at);
+      sameData(click, { nudges: 2, nudgeEvents: [{ createdAt: at, mine: 1 }, { createdAt: null, mine: 0 }] });
+      const row = store.detail(17, 'original');
+      assert.equal(row.nudged, 1); assert.equal(row.supporters, 1); assert.equal(row.version, 1);
+      assert.equal(row.history.length, 1); assert.equal(row.updatedAt, row.history[0].createdAt);
+      sameData(store.nudge(17, 'original').nudgeEvents, [{ createdAt: at, mine: 0 }, { createdAt: null, mine: 1 }]);
+    } finally { store.close(); }
+    const check = new DatabaseSync(file);
+    try {
+      assert.equal(check.prepare('PRAGMA user_version').get().user_version, 5);
+      assert.ok(check.prepare("SELECT 1 FROM sqlite_schema WHERE name='nudges_request_time'").get());
+      assert.deepEqual(check.prepare('PRAGMA foreign_key_check').all(), []);
+      if (!pass) check.exec("DROP INDEX nudges_request_time; UPDATE meta SET value='1' WHERE key='cloud_schema'; PRAGMA user_version=4");
+    } finally { check.close(); }
+  }
+});
+
+test('v3 upgrade starts nudges empty and keeps old support, notes, history and optimistic versions intact', t => {
+  const file = temp(t); let before, at;
   let store = openStore(file);
   try {
     const row = store.create(byKey.get('movie:129'), '求片人', '原备注', 'owner');
@@ -32,9 +67,10 @@ test('v3 to v4 starts nudges empty and keeps old support, notes, history and opt
     try {
       const { id } = before;
       if (!pass) assert.deepEqual(store.detail(id, 'owner'), { ...before, nudges: 0, nudged: 0 });
-      assert.equal(store.nudge(id, 'owner').nudges, 1);
-      assert.equal(store.nudge(id, 'owner').nudges, 1);
-      assert.deepEqual(store.detail(id, 'owner'), { ...before, nudges: 1, nudged: 1 });
+      const click = store.nudge(id, 'owner');
+      if (!pass) at = click.nudgeEvents[0].createdAt;
+      assert.deepEqual(store.nudge(id, 'owner'), click);
+      sameData(store.detail(id, 'owner'), { ...before, nudges: 1, nudged: 1, nudgeEvents: [{ createdAt: at, mine: 1 }] });
       const other = store.list({}, 'other').items[0];
       assert.equal(other.supporters, 2); assert.equal(other.supported, 1); assert.equal(other.nudges, 1); assert.equal(other.nudged, 0);
     } finally { store.close(); }

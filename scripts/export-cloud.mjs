@@ -10,14 +10,14 @@ const tables = {
     'id,catalog_key,title,original,year,kind,poster,nickname,note,status,created_at,updated_at,version,demo',
   history: 'id,request_id,status,message,created_at',
   supporters: 'request_id,visitor',
-  nudges: 'request_id,visitor',
+  nudges: 'request_id,visitor,created_at',
 };
 // Serialize inside SQLite: reading TEXT into JS via node:sqlite can truncate embedded NULs.
 // Numeric identifiers also stay exact even above JavaScript's safe integer range.
 const sqlValue = (c) =>
   `CASE typeof(${c}) WHEN 'text' THEN 'CAST(X''' || hex(${c}) || ''' AS TEXT)' ELSE quote(${c}) END AS ${c}`;
 export function exportBusiness(db, write) {
-  if (db.prepare('PRAGMA user_version').get().user_version !== 4)
+  if (db.prepare('PRAGMA user_version').get().user_version !== 5)
     throw new Error('请先用本机版本升级旧数据库，或使用与数据库匹配的程序。');
   db.exec('BEGIN');
   let count = 0;
