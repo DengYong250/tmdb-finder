@@ -22,7 +22,7 @@ server.listen(config.port, config.host, () => {
   const host = config.host.includes(':') ? `[${config.host}]` : config.host;
   console.log(`影视求片已启动：http://${host}:${config.port}/\n后台入口：/admin\n数据库：${config.dbPath}`);
   console.log(config.tmdbToken || config.tmdbApiKey ? '影片检索：TMDB，简体中文优先。' : '本地演示：尚未配置 TMDB 凭据，仅可搜索内置样片。');
-  if (config.passwordFile) console.log(`本机管理员密码保存在：${config.passwordFile}`);
+  if (!process.env.ADMIN_PASSWORD) console.warn('管理后台正在使用公开的默认密码。公网部署建议设置 ADMIN_PASSWORD 后重启服务。');
 });
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   server.close(() => { search.close(); store.close(); process.exit(0); });

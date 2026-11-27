@@ -12,7 +12,7 @@ npm start
 ```
 
 - 求片广场：<http://127.0.0.1:3210/>　管理后台：<http://127.0.0.1:3210/admin>
-- 本机默认管理员密码首次启动时随机生成，用记事本打开 `.local/admin-password.txt` 查看。仅限本机直连预览，可在该文件设置 6–256 字符的密码，重启生效；设置 `ADMIN_PASSWORD` 时仍需至少 12 个字符，并以该变量为准。
+- 后台默认密码是 `123456`，本机和云端相同。设置 `ADMIN_PASSWORD` 并重启服务即可覆盖默认值，不限制长度或字符组合。旧版 `.local/admin-password.txt` 不再读取；如需沿用旧密码，请把它设置为 `ADMIN_PASSWORD`。
 - 缺少 TMDB 凭据时，**仅本机开发预览**允许搜索 12 部内置样片，结果明确标注「非实时结果」。在这种模式下也可以提交、同求和更改状态。首次预览内有 7 条虚构的示例求片，后续修改写入 `data/preview.sqlite`，重启不会重置。
 - 试一遍：点击「添加求片」，搜 `星际穿越`，或者粘贴 `https://www.themoviedb.org/movie/157336`。提交后在后台点击「处理」，改为「已完成」并填写说明，再回到广场查看进度。同一影片不会重复建立请求。
 
@@ -41,7 +41,8 @@ npm start
 | 变量 | 说明 |
 | --- | --- |
 | `TMDB_READ_TOKEN` / `TMDB_API_KEY` | 服务端 TMDB 凭据，生产或非回环监听必填。两者均有时优先使用 Read Access Token。 |
-| `NODE_ENV` / `ADMIN_PASSWORD` | 云上设置 `production`、随机管理员长密码（12–256 字符）。 |
+| `NODE_ENV` | 云上设置 `production`（项目的 Dockerfile 已设置）。 |
+| `ADMIN_PASSWORD` | 可选。不设置或值为空字符串时使用 `123456`；设置非空值后只接受该密码，区分大小写并保留首尾空格。默认值是公开的，公网部署建议在平台的 Secret 中覆盖。 |
 | `HOST` / `PORT` | 本机默认 `127.0.0.1:3210`；生产默认 `0.0.0.0:3210`，端口可由平台注入。 |
 | `DATA_DIR` | 默认 `./data`。云上必须挂载可写的持久磁盘。 |
 | `DEMO_DATA` | 本机默认 `true`（`preview.sqlite`），生产默认 `false`（`requests.sqlite`）。只对新库初始化；切换不删除旧库。 |

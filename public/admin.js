@@ -4,7 +4,7 @@ import { mountBoard } from './board.js';
 const root = $('#workspace'), exit = $('#logout'); let board;
 function login(message = '') {
   board?.destroy(); board = undefined; exit.hidden = true; root.setAttribute('aria-busy', 'false');
-  const input = el('input', { id: 'password', name: 'password', type: 'password', autocomplete: 'current-password', required: true, maxlength: '256', placeholder: '输入管理员密码' });
+  const input = el('input', { id: 'password', name: 'password', type: 'password', autocomplete: 'current-password', required: true, placeholder: '输入管理员密码' });
   const toggle = button('显示', { style: 'password-toggle', 'aria-pressed': 'false', onClick: () => {
     const show = input.type === 'password'; input.type = show ? 'text' : 'password'; toggle.textContent = show ? '隐藏' : '显示'; toggle.setAttribute('aria-pressed', String(show));
   } });

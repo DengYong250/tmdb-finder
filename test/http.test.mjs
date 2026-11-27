@@ -15,6 +15,17 @@ test('configured public origin supports a host-rewriting HTTPS ingress and secur
   const valid = await login(origin); assert.equal(valid.status, 200); assert.match(valid.headers.get('set-cookie'), /__Host-yingdan_admin=.*; Secure$/);
   assert.equal((await login('https://other.example.test')).status, 403);
 });
+test('login accepts the exact configured password beyond 8 KiB and never falls back on a mismatch', async t => {
+  const password = ' !🎬' + '片'.repeat(3000) + '# ';
+  const server = createApp({ password, publicDir, production: true });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const login = value => fetch(`http://127.0.0.1:${server.address().port}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: value }) });
+  for (const wrong of ['', '123456', 123456, password.trim()]) {
+    const res = await login(wrong); assert.equal(res.status, 401); assert.equal(res.headers.get('set-cookie'), null);
+  }
+  assert.equal((await login(password)).status, 200);
+});
 test('visitor searches, requests a title, admin signs in and updates its public status', async t => {
   const store = openStore(':memory:');
   const movie = { id: 157336, media_type: 'movie', title: '星际穿越', original_title: 'Interstellar', release_date: '2014-11-07' };

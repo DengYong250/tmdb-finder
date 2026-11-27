@@ -26,7 +26,7 @@ def run(live=False):
             sock.bind(('127.0.0.1', 0))
             port = str(sock.getsockname()[1])
         base = f'http://127.0.0.1:{port}'
-        password = secrets.token_urlsafe(22)
+        password = ' 🎬#' + secrets.token_urlsafe(240) + ' '  # Deliberately longer than 256, with significant spaces.
         env = dict(os.environ, NODE_ENV='test', DEMO_DATA='false', DATA_DIR=data, HOST='127.0.0.1', PORT=port,
                    ADMIN_PASSWORD=password, PUBLIC_ORIGIN=base, TRUSTED_PROXY_IP='')
         if not live:
