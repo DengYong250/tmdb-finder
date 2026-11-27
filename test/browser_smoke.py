@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -18,7 +19,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run(live=False):
+def run(live=False, worker=False, pages=False):
     tmdb_id, title, original = '157336', '星际穿越', 'Interstellar'
     request_note = '想看原声版，优先考虑保留完整片尾字幕的版本。' * 3
     with tempfile.TemporaryDirectory(prefix='yingdan-browser-') as data:
@@ -31,10 +32,34 @@ def run(live=False):
                    ADMIN_PASSWORD=password, PUBLIC_ORIGIN=base, TRUSTED_PROXY_IP='')
         if not live:
             env.update(TMDB_READ_TOKEN='', TMDB_API_KEY='')
-        proc = subprocess.Popen([shutil.which('node'), 'server.mjs'], env=env, cwd=ROOT,
+        cmd = [shutil.which('node'), 'server.mjs']
+        cloudflare = worker or pages
+        if cloudflare:
+            env.update(CI='true', WRANGLER_SEND_METRICS='false')
+            cli = [shutil.which('node'), str(ROOT / 'node_modules/wrangler/bin/wrangler.js')]
+            if pages:
+                subprocess.run([shutil.which('node'), str(ROOT / 'platforms/pages/build.mjs')], cwd=ROOT, check=True)
+            test_vars = Path(data) / 'test.env'
+            test_vars.write_text(f'LOCAL_PREVIEW=1\nADMIN_PASSWORD="{password}"\nPUBLIC_ORIGIN={base}\n' +
+                                 ('' if live else 'TMDB_READ_TOKEN=\nTMDB_API_KEY=\n'), encoding='utf-8')
+            flags = ['--persist-to', str(Path(data) / 'state')]
+            if pages: flags += ['--cwd', str(ROOT / 'platforms/pages')]
+            if live and (ROOT / '.env').exists(): flags += ['--env-file', str(ROOT / '.env')]
+            flags += ['--env-file', str(test_vars)]
+            subprocess.run(cli + ['d1', 'migrations', 'apply', 'DB', '--local'] + flags, env=env, cwd=ROOT,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            command = ['pages', 'dev'] if pages else ['dev', '--local']
+            if pages:
+                # Pages dev reads its project secrets separately from Worker --env-file. Only the
+                # disposable fixture password and non-secret controls belong on this command line.
+                command += ['--binding', 'LOCAL_PREVIEW=1', '--binding', 'PUBLIC_ORIGIN=' + base,
+                            '--binding', 'ADMIN_PASSWORD=' + password]
+                if not live: command += ['--binding', 'TMDB_READ_TOKEN=', '--binding', 'TMDB_API_KEY=']
+            cmd = cli + command + ['--ip', '127.0.0.1', '--port', port, '--inspector-port', '0'] + flags
+        proc = subprocess.Popen(cmd, env=env, cwd=ROOT, start_new_session=(cloudflare and os.name != 'nt'),
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            for _ in range(60):
+            for _ in range(180):
                 if proc.poll() is not None:
                     raise RuntimeError('Temporary test server could not start')
                 try:
@@ -184,11 +209,21 @@ def run(live=False):
                 browser.close()
             print('PASS: submit, zero/one/two nudges, independent support, duplicate handling, admin update and mobile card layout')
         finally:
-            proc.terminate()
+            if cloudflare and proc.poll() is None:
+                if os.name == 'nt':
+                    subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                else:
+                    os.killpg(proc.pid, signal.SIGTERM)
+            elif proc.poll() is None:
+                proc.terminate()
             proc.wait(timeout=10)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--live', action='store_true', help='require actual TMDB credentials and live responses')
-    run(parser.parse_args().live)
+    runtime = parser.add_mutually_exclusive_group()
+    runtime.add_argument('--worker', action='store_true', help='use the actual local Worker + isolated D1')
+    runtime.add_argument('--pages', action='store_true', help='use the actual local Pages Functions + assets + isolated D1')
+    args = parser.parse_args()
+    run(args.live, args.worker, args.pages)

@@ -11,6 +11,7 @@ test('TMDB multi-search requests zh-CN, maps movie/TV independently and keeps th
   const s = createSearch({ token: 'test-only-token', apiKey: 'unused', fetcher: async (url, opts) => {
     n++; assert.equal(url.origin, 'https://api.themoviedb.org'); assert.equal(url.pathname, '/3/search/multi');
     assert.equal(url.searchParams.get('query'), '回到未来'); assert.equal(url.searchParams.get('language'), 'zh-CN'); assert.equal(url.searchParams.get('include_adult'), 'false');
+    assert.equal(opts.redirect, 'manual'); // Never forward credentials on redirects; supported by workerd and Node.
     assert.equal(opts.headers.Authorization, 'Bearer test-only-token'); assert.equal(url.searchParams.has('api_key'), false);
     return ok({ results: [film, show, { ...film, id: 2, media_type: 'person' }, { ...film, id: 3, adult: true }, film, { ...film, id: 4, title: '', poster_path: 'https://other.test/image' }] });
   } });

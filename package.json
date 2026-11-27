@@ -4,11 +4,28 @@
   "private": true,
   "description": "TMDB 中文影片检索与社区求片看板",
   "type": "module",
-  "engines": { "node": ">=24.0.0" },
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "start": "node server.mjs",
     "dev": "node --watch server.mjs",
+    "export:cloud": "node scripts/export-cloud.mjs",
     "link:tmdb": "node scripts/link-legacy.mjs",
+    "cf:dev": "wrangler dev --local --ip 127.0.0.1 --port 8787 --var LOCAL_PREVIEW:1",
+    "cf:migrate:local": "wrangler d1 migrations apply DB --local",
+    "cf:migrate": "wrangler d1 migrations apply DB --remote",
+    "cf:build": "wrangler deploy --dry-run --outdir .local/worker-build",
+    "cf:deploy": "wrangler deploy",
+    "pages:build": "node platforms/pages/build.mjs",
+    "pages:dev": "npm run pages:build && wrangler pages dev --cwd platforms/pages --ip 127.0.0.1 --port 8788 --binding LOCAL_PREVIEW=1",
+    "db:turso": "node --env-file-if-exists=.env scripts/migrate-turso.mjs",
     "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@libsql/client": "0.18.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.154.0"
   }
 }

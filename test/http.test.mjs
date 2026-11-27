@@ -17,9 +17,10 @@ test('configured public origin supports a host-rewriting HTTPS ingress and secur
 });
 test('login accepts the exact configured password beyond 8 KiB and never falls back on a mismatch', async t => {
   const password = ' !🎬' + '片'.repeat(3000) + '# ';
-  const server = createApp({ password, publicDir, production: true });
+  const store = openStore(':memory:');
+  const server = createApp({ store, password, publicDir, production: true });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); store.close(); });
   const login = value => fetch(`http://127.0.0.1:${server.address().port}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: value }) });
   for (const wrong of ['', '123456', 123456, password.trim()]) {
     const res = await login(wrong); assert.equal(res.status, 401); assert.equal(res.headers.get('set-cookie'), null);

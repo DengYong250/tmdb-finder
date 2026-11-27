@@ -1,0 +1,6 @@
+{
+  "name": "tmdb-finder-pages",
+  "compatibility_date": "2025-11-01",
+  "pages_build_output_dir": "./dist",
+  "d1_databases": [{ "binding": "DB", "database_name": "tmdb-finder", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "../../migrations" }]
+}

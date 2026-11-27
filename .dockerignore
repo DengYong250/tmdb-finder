@@ -1,5 +1,13 @@
 .git
 node_modules
+.wrangler
+.vercel
+.dev.vars*
+**/.dev.vars*
+**/.env*
+platforms/
+cloudflare/
+dist
 data
 .local
 .env
