@@ -84,7 +84,7 @@ export function openRequest({ initial = '', onCreated } = {}) {
     const form = el('form', { class: 'request-form' },
       el('label', { for: 'request-name' }, '昵称', el('small', {}, '选填')), nickname,
       el('label', { for: 'request-note' }, '求片备注', el('small', {}, '选填 · 最多 240 字')), note,
-      el('p', { class: 'field-hint' }, '昵称和备注会公开显示，请勿填写联系方式。'), feedback,
+      feedback,
       el('div', { class: 'form-actions' }, button('重新选片', { glyph: 'back', onClick: searchStep }), submit));
     panel.content.replaceChildren(titleObject(movie), form); panel.heading.focus();
     form.addEventListener('submit', async e => {

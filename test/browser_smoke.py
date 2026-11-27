@@ -156,7 +156,33 @@ def run(live=False, worker=False, pages=False):
                 assert mobile.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 # Actual UI login, update, logout, then verify the result from the public site.
                 page.get_by_role('link', name='管理后台').click()
-                page.get_by_label('管理员密码', exact=True).fill(password)
+                password_box = page.get_by_label('管理员密码', exact=True)
+                group = page.locator('.password-field')
+                reveal = group.get_by_role('button')
+                password_box.fill('界面测试' * 40)
+                for width in (1440, 768, 390, 320):
+                    page.set_viewport_size({'width': width, 'height': 900})
+                    password_box.focus()
+                    assert group.evaluate('''g => {
+                        const i = g.querySelector('input'), field = g.getBoundingClientRect();
+                        const a = i.getBoundingClientRect(), b = g.querySelector('button').getBoundingClientRect();
+                        return getComputedStyle(g).outlineStyle === 'solid' && getComputedStyle(i).outlineStyle === 'none'
+                            && Math.abs(b.right - (field.right - g.clientLeft)) < 1 && Math.abs(a.right - b.left) < 1
+                            && Math.abs(a.top - b.top) < 1 && Math.abs(a.bottom - b.bottom) < 1
+                            && b.width >= 44 && b.height >= 44 && g.scrollWidth <= g.clientWidth;
+                    }'''), width
+                password_box.press('Tab')
+                expect(reveal).to_be_focused()
+                expect(reveal).to_have_css('outline-style', 'solid')
+                reveal.press('Space')
+                expect(reveal).to_have_text('隐藏')
+                expect(password_box).to_have_attribute('type', 'text')
+                reveal.press('Enter')
+                expect(reveal).to_have_text('显示')
+                expect(password_box).to_have_attribute('type', 'password')
+                expect(password_box).to_have_value('界面测试' * 40)
+                page.set_viewport_size({'width': 1440, 'height': 900})
+                password_box.fill(password)
                 page.get_by_role('button', name='登录后台').click()
                 expect(page.get_by_role('searchbox', name='搜索已有求片')).to_be_visible()
                 expect(page.get_by_role('button', name='添加求片')).to_have_count(0)
